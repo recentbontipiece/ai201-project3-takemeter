@@ -47,10 +47,10 @@ The post is an immediate emotional response to a specific game, play, or moment.
 
 | Label | Count |
 |---|---|
-| analysis | _[fill in after collection]_ |
-| hot_take | _[fill in after collection]_ |
-| reaction | _[fill in after collection]_ |
-| **Total** | **≥ 200** |
+| analysis | 77 |
+| hot_take | 75 |
+| reaction | 78 |
+| **Total** | **230** |
 
 **Three difficult-to-label examples and decisions:**
 
