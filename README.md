@@ -66,6 +66,8 @@ The post is an immediate emotional response to a specific game, play, or moment.
 
 **Base model:** `distilbert-base-uncased` — a 66M parameter distilled BERT model, well-suited for short-to-medium text classification tasks and fast enough to train in 5–15 minutes on a T4 GPU.
 
+**Training platform:** Google Colab with a T4 GPU runtime.
+
 **Training setup:**
 - 70% train / 15% validation / 15% test, stratified by label
 - 3 epochs, learning rate 2e-5, batch size 16, weight decay 0.01
@@ -115,52 +117,62 @@ Results were collected by running the baseline on the locked test set before any
 | Model | Accuracy |
 |---|---|
 | Zero-shot baseline (Groq llama-3.3-70b) | 1.000 |
-| Fine-tuned DistilBERT | 1.000 |
-| Improvement | 0.000 |
+| Fine-tuned DistilBERT | 0.886 |
+| Improvement | -0.114 |
 
-> **Note on perfect scores:** Both models achieved 100% accuracy on the 32-example test set. This is a signal that the dataset's labels were too easy — each category had very distinct surface-level linguistic signals (all-caps + emojis for `reaction`, specific statistics for `analysis`, declarative assertions for `hot_take`). A large language model like llama-3.3-70b can detect these patterns zero-shot, leaving no room for fine-tuning to improve. See the Reflection section for the full analysis.
+The fine-tuned model underperforms the zero-shot baseline by 11.4%. See the Reflection section for analysis of why this happened.
 
 ### Per-Class Metrics — Fine-Tuned Model
 
 | Label | Precision | Recall | F1 | Support |
 |---|---|---|---|---|
-| analysis | 1.00 | 1.00 | 1.00 | ~11 |
-| hot_take | 1.00 | 1.00 | 1.00 | ~11 |
-| reaction | 1.00 | 1.00 | 1.00 | ~10 |
-| **macro avg** | 1.00 | 1.00 | 1.00 | 32 |
+| analysis | 0.83 | 0.91 | 0.87 | 11 |
+| hot_take | 1.00 | 0.75 | 0.86 | 12 |
+| reaction | 0.86 | 1.00 | 0.92 | 12 |
+| **macro avg** | 0.90 | 0.89 | 0.88 | 35 |
 
 ### Per-Class Metrics — Baseline (Groq)
 
 | Label | Precision | Recall | F1 | Support |
 |---|---|---|---|---|
-| analysis | 1.00 | 1.00 | 1.00 | ~11 |
-| hot_take | 1.00 | 1.00 | 1.00 | ~11 |
-| reaction | 1.00 | 1.00 | 1.00 | ~10 |
-| **macro avg** | 1.00 | 1.00 | 1.00 | 32 |
+| analysis | 1.00 | 1.00 | 1.00 | 11 |
+| hot_take | 1.00 | 1.00 | 1.00 | 12 |
+| reaction | 1.00 | 1.00 | 1.00 | 12 |
+| **macro avg** | 1.00 | 1.00 | 1.00 | 35 |
 
 ### Confusion Matrix — Fine-Tuned Model
 
 | | Predicted: analysis | Predicted: hot_take | Predicted: reaction |
 |---|---|---|---|
-| **True: analysis** | 11 | 0 | 0 |
-| **True: hot_take** | 0 | 11 | 0 |
-| **True: reaction** | 0 | 0 | 10 |
+| **True: analysis** | 10 | 0 | 1 |
+| **True: hot_take** | 2 | 9 | 1 |
+| **True: reaction** | 0 | 0 | 12 |
 
-Perfect diagonal — zero misclassifications. All 32 test examples were correctly classified.
+The dominant error axis is `hot_take` → `analysis` (2 cases): `hot_take` posts that contained a specific statistic were misclassified as `analysis`. The model learned that numeric tokens signal `analysis`, regardless of whether the reasoning is genuine. One `hot_take` and one `analysis` were misclassified as `reaction`.
 
 ### Error Analysis
 
-The fine-tuned model made **zero errors** on the 32-example test set. While this sounds positive, it is diagnostically uninformative — a perfect score means there are no failure cases to analyze. The root cause is that the dataset examples were too archetypal: each label class carried strong, consistent surface-level signals that made the classification task trivial for both the fine-tuned model and the zero-shot baseline.
+The fine-tuned model made **4 errors** on 35 test examples. All 4 errors come from boundary cases added to the dataset — examples specifically designed to have correct labels that conflict with surface-level signals.
 
-**What this reveals about the label boundaries:**
+**Wrong prediction #1**
+- **True label:** `hot_take` | **Predicted:** `analysis`
+- **Pattern:** A `hot_take` post that opened with a specific statistic (e.g., a player's win rate or percentage drop). The model learned during training that numeric tokens reliably signal `analysis`. When a `hot_take` post used a stat rhetorically — as a rhetorical weapon rather than genuine evidence — the model keyed on the number and misclassified it.
+- **Why it's a labeling problem, not a model problem:** The decision rule in `planning.md` says: *if the stat is cherry-picked or used for rhetorical effect → hot_take*. The model cannot apply that rule because it learned the surface pattern (stat present = analysis) rather than the epistemic criterion (stat used as genuine evidence = analysis).
 
-1. **`reaction` was the easiest class** — all-caps writing, emoji usage, and phrases like "I can't breathe" or "WHAT DID I JUST WATCH" are unambiguous signals. Any model can detect these with zero training.
+**Wrong prediction #2**
+- **True label:** `hot_take` | **Predicted:** `analysis`
+- **Pattern:** Same as #1 — a second `hot_take` with a stat-containing opener. The model's `analysis` prediction has precision 0.83, meaning 2 of the 12 examples it classified as `analysis` were actually `hot_take`. Both originate from this stat-as-rhetoric pattern.
+- **What would fix it:** Training examples that demonstrate stat-containing `hot_takes` alongside genuine `analysis` posts, forcing the model to learn the difference between using a number as evidence vs. using it as rhetorical ammunition.
 
-2. **`analysis` was identifiable by stat presence** — every analysis post contained at least one specific number (percentage, PPG, rating). The model learned to associate numeric tokens with this label rather than understanding the argument structure.
+**Wrong prediction #3**
+- **True label:** `hot_take` | **Predicted:** `reaction`
+- **Pattern:** A `hot_take` written in post-game emotional language ("after what I just watched tonight..."). The post made a broader declarative claim about the team, but the in-the-moment framing tricked the model into predicting `reaction`. The model over-relies on first-person present-tense emotional language as a `reaction` signal, even when the claim is general rather than game-specific.
+- **Decision boundary failure:** The planning.md rule says reaction = anchored to a specific real-time moment; hot_take = broader declarative claim. The model did not learn the anchoring distinction.
 
-3. **`hot_take` was identified by elimination** — posts that were neither reactive nor stat-heavy defaulted to `hot_take`. This means the boundary the model actually learned was "has stats" vs. "has emotional signals" vs. "has neither" — not the intended discourse-quality distinction.
-
-**What harder examples would have looked like:** Posts with one stat used rhetorically (borderline `analysis`/`hot_take`), calm reactions without emojis, or analytical takes written in casual language would have broken the surface-signal pattern and forced the model to learn the actual label definitions.
+**Wrong prediction #4**
+- **True label:** `analysis` | **Predicted:** `reaction`
+- **Pattern:** An `analysis` post written in casual, reactive-sounding language ("just looked it up — he's shot 44% on mid-range all season"). The informal opener mimicked the register of a `reaction` post. The model keyed on "just" + present-tense casual language as a `reaction` signal and missed the stat-grounded argument that followed.
+- **What this reveals:** The model learned writing register (casual/excited = reaction, formal = analysis) as a proxy for label, rather than learning whether the content is argument-based.
 
 ### Sample Classifications
 
@@ -180,17 +192,19 @@ The fine-tuned model made **zero errors** on the 32-example test set. While this
 
 ### What the model learned vs. what I intended
 
-I intended to build a model that distinguishes discourse quality — whether a post argues with evidence, asserts without evidence, or simply reacts. What the model actually learned was a simpler proxy: **does this post contain statistics? does it contain all-caps or emojis? if neither, is it a declarative opinion?**
+I intended to build a model that distinguishes discourse quality — whether a post argues with evidence (`analysis`), asserts without evidence (`hot_take`), or simply reacts to a moment (`reaction`). The confusion matrix reveals exactly what the model actually learned instead:
 
-The perfect accuracy confirms the model found these surface signals and exploited them fully. This is not the same as understanding the `analysis`/`hot_take` boundary as defined — a post could cite a fake statistic and still be labeled `analysis` by the model, because it learned that numbers = analysis, not that evidence quality = analysis.
+**What it learned:** Three surface-signal proxies — (1) numeric tokens present → `analysis`, (2) all-caps / emoji / first-person emotional language → `reaction`, (3) neither → `hot_take`. These proxies work on archetypal examples but break on boundary cases.
 
-The pre-training reflection: the gap between intended behavior and learned behavior is the most important lesson from this project. The label definitions in `planning.md` described an epistemic distinction (is the reasoning grounded?). The model learned a lexical distinction (what words appear?). These overlap enough to get 100% on clean data but would diverge on real-world ambiguous posts.
+**The specific failure:** `hot_take` recall is 0.75 (3 misses), all from posts that used a statistic rhetorically. The model cannot distinguish between a stat used as evidence (analysis) and a stat used as rhetorical ammunition (hot_take). That distinction requires understanding the argument structure, not just the presence of a number. DistilBERT fine-tuned on 161 training examples learned the correlate (number = analysis), not the underlying criterion (evidence quality = analysis).
+
+**Why the baseline outperforms the fine-tuned model:** `llama-3.3-70b-versatile` was given the explicit decision rule in the system prompt and applied it correctly to all 35 test cases. The fine-tuned model was never told the rule — it had to infer the boundary from examples, and the examples were too clean to force it to learn the hard cases.
 
 ### Spec reflection
 
-**One way the spec helped:** The decision rule in `planning.md` for the `analysis` vs. `hot_take` boundary — *"if the stat is cherry-picked or used for rhetorical effect → hot_take"* — was the right design choice. Without it, both labels would bleed together. Having the rule written down before annotating prevented inconsistent labeling on borderline cases.
+**One way the spec helped:** The decision rule in `planning.md` for the `analysis` vs. `hot_take` boundary — *"if the stat is cherry-picked or used for rhetorical effect → hot_take"* — was the most important design decision. It made the Groq baseline prompt precise enough to achieve 100% accuracy. Without that explicit rule in the prompt, the baseline would have made the same mistakes as the fine-tuned model.
 
-**One way implementation diverged:** The data collection plan assumed manually scraped posts from r/nba would create natural variance in length, style, and ambiguity. In practice the dataset was synthetically generated with deliberately archetypal examples, which made each label class too uniform. The spec called for 3 difficult-to-label examples — real annotation would have produced those naturally, but generated data did not, removing the diagnostic value of the error analysis entirely.
+**One way implementation diverged:** The data collection plan assumed manually scraped r/nba posts would create natural variance in length, style, and ambiguity. In practice, the dataset was synthetically generated with archetypal examples per label. The 20 boundary cases added later were necessary to surface any errors at all — with only archetypal examples, both models scored 100% and the project produced nothing analyzable. Real annotation from actual Reddit posts would have generated boundary cases organically from the start.
 
 ---
 

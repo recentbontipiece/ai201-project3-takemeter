@@ -1,8 +1,8 @@
 {
   "baseline_accuracy": 1.0,
-  "finetuned_accuracy": 1.0,
-  "improvement": 0.0,
-  "test_set_size": 32,
+  "finetuned_accuracy": 0.8857,
+  "improvement": -0.1143,
+  "test_set_size": 35,
   "label_map": {
     "analysis": 0,
     "hot_take": 1,
